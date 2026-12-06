@@ -21,16 +21,19 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const DEFAULT_TIKTOK_USERNAME = 'bluepitox';
 
 const app = express();
 app.use(express.json());
 
 let activeConnection: TikTokLiveConnection | null = null;
 let currentStatus: TikTokConnectionState = 'disconnected';
-let currentUniqueId = '';
+let currentUniqueId = DEFAULT_TIKTOK_USERNAME;
 let currentRoomId = '';
-let statusMessage = 'Belum terhubung ke TikTok Live.';
+let statusMessage = `Menghubungkan ke @${DEFAULT_TIKTOK_USERNAME}...`;
 let allowPlainKeywords = true;
+let manualDisconnect = false;
+let autoRetryTimer: NodeJS.Timeout | null = null;
 let eventSeq = 0;
 
 function nextId(prefix: string): string {
@@ -76,7 +79,25 @@ function setStatus(
   });
 }
 
+function scheduleReconnect(uniqueId: string): void {
+  if (autoRetryTimer) {
+    clearTimeout(autoRetryTimer);
+    autoRetryTimer = null;
+  }
+  if (manualDisconnect || !uniqueId) return;
+  autoRetryTimer = setTimeout(() => {
+    autoRetryTimer = null;
+    if (!manualDisconnect && currentStatus !== 'connected' && currentStatus !== 'connecting') {
+      void connectToTikTok(uniqueId);
+    }
+  }, 15000);
+}
+
 async function disconnectTikTok(reason?: string): Promise<void> {
+  if (autoRetryTimer) {
+    clearTimeout(autoRetryTimer);
+    autoRetryTimer = null;
+  }
   if (activeConnection) {
     const conn = activeConnection;
     activeConnection = null;
@@ -103,6 +124,32 @@ function extractUserHandle(user: {
   };
 }
 
+function formatTikTokError(err: unknown): string {
+  if (!err) return 'Terjadi kendala koneksi TikTok.';
+  if (err instanceof Error) return err.message || err.name;
+  if (typeof err === 'string') return err;
+  if (typeof err === 'object') {
+    const obj = err as {
+      exception?: unknown;
+      info?: unknown;
+      message?: unknown;
+    };
+    const excMsg = obj.exception ? formatTikTokError(obj.exception) : '';
+    const infoStr = typeof obj.info === 'string' ? obj.info : '';
+    const msgStr = typeof obj.message === 'string' ? obj.message : '';
+    if (excMsg && infoStr) return `${infoStr}: ${excMsg}`;
+    if (excMsg) return excMsg;
+    if (msgStr) return msgStr;
+    if (infoStr) return infoStr;
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return 'Terjadi kendala koneksi TikTok.';
+    }
+  }
+  return String(err);
+}
+
 async function connectToTikTok(rawUniqueId: string): Promise<void> {
   const cleanId = rawUniqueId.trim().replace(/^@+/, '');
   if (!cleanId) {
@@ -110,6 +157,7 @@ async function connectToTikTok(rawUniqueId: string): Promise<void> {
     return;
   }
 
+  manualDisconnect = false;
   await disconnectTikTok();
   setStatus('connecting', cleanId, `Menghubungkan ke live @${cleanId}...`);
 
@@ -139,12 +187,15 @@ async function connectToTikTok(rawUniqueId: string): Promise<void> {
       cleanId,
       ev?.reason ? `Terputus: ${ev.reason}` : 'Koneksi TikTok Live terputus.',
     );
+    scheduleReconnect(cleanId);
   });
 
   connection.on(ControlEvent.ERROR, (err) => {
     if (activeConnection !== connection) return;
-    const msg = err instanceof Error ? err.message : String(err || 'Terjadi kendala koneksi TikTok.');
-    console.warn('[TikTokLive Error]', msg);
+    const msg = formatTikTokError(err);
+    if (!/offline|isn't online|not live|failed to retrieve room id/i.test(msg)) {
+      console.log(`[TikTokLive] @${cleanId}: ${msg}`);
+    }
   });
 
   connection.on(WebcastEvent.STREAM_END, () => {
@@ -255,11 +306,12 @@ async function connectToTikTok(rawUniqueId: string): Promise<void> {
   } catch (err) {
     if (activeConnection !== connection) return;
     activeConnection = null;
-    const rawMsg = err instanceof Error ? err.message : String(err);
+    const rawMsg = formatTikTokError(err);
     const friendly = /offline|isn't online|not live/i.test(rawMsg)
-      ? `Akun @${cleanId} sedang tidak live. Gunakan Mode Uji Coba atau pastikan akun sedang siaran.`
-      : `Gagal terhubung ke @${cleanId}: ${rawMsg}`;
+      ? `Akun @${cleanId} sedang belum live. Mencoba hubungkan ulang otomatis setiap 15 detik...`
+      : `Menunggu @${cleanId} (${rawMsg}). Mencoba ulang otomatis...`;
     setStatus('error', cleanId, friendly);
+    scheduleReconnect(cleanId);
   }
 }
 
@@ -279,8 +331,10 @@ wss.on('connection', (socket) => {
         if (typeof msg.allowPlainKeywords === 'boolean') {
           allowPlainKeywords = msg.allowPlainKeywords;
         }
+        manualDisconnect = false;
         void connectToTikTok(msg.uniqueId);
       } else if (msg.type === 'tiktok:disconnect') {
+        manualDisconnect = true;
         void disconnectTikTok('Koneksi TikTok Live dihentikan.');
       } else if (msg.type === 'tiktok:config') {
         allowPlainKeywords = Boolean(msg.allowPlainKeywords);
@@ -318,6 +372,7 @@ async function startServer(): Promise<void> {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Kasir Minimarket Live server running on http://0.0.0.0:${PORT}`);
+    void connectToTikTok(DEFAULT_TIKTOK_USERNAME);
   });
 }
 

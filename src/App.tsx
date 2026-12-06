@@ -39,15 +39,13 @@ export default function App() {
   const engineRef = useRef<MinimarketGameEngine | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
-  const [started, setStarted] = useState(false);
-  const [titleUsername, setTitleUsername] = useState('');
   const [cleanMode, setCleanMode] = useState(false);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
 
-  const [tiktokStatus, setTiktokStatus] = useState<TikTokConnectionState>('disconnected');
-  const [tiktokUsername, setTiktokUsername] = useState('');
+  const [tiktokStatus, setTiktokStatus] = useState<TikTokConnectionState>('connecting');
+  const [tiktokUsername, setTiktokUsername] = useState('bluepitox');
   const [statusMessage, setStatusMessage] = useState(
-    'Siap dihubungkan ke akun TikTok yang sedang Live, atau langsung main dengan Mode Uji Coba.',
+    'Menghubungkan otomatis ke TikTok Live @bluepitox...',
   );
   const [allowPlainKeywords, setAllowPlainKeywords] = useState(true);
   const [viewerCount, setViewerCount] = useState(0);
@@ -234,19 +232,6 @@ export default function App() {
     [sendWs],
   );
 
-  const handleStartGame = useCallback(
-    (e?: React.FormEvent) => {
-      e?.preventDefault();
-      soundSynth.unlock();
-      setStarted(true);
-      engineRef.current?.setGameStarted(true);
-      if (titleUsername.trim()) {
-        handleConnectTikTok(titleUsername);
-      }
-    },
-    [handleConnectTikTok, titleUsername],
-  );
-
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
       const next = !prev;
@@ -260,34 +245,33 @@ export default function App() {
     engineRef.current?.setZoom(nextZoom);
   }, []);
 
-  // Keyboard shortcuts: Enter/Space to start on Title Screen, M to mute, H for Clean Mode
+  // Unlock Web Audio on first pointer/key interaction & handle M / H shortcuts
   useEffect(() => {
+    const unlockAudio = () => soundSynth.unlock();
     const onKeyDown = (e: KeyboardEvent) => {
+      soundSynth.unlock();
       const tag = (e.target as HTMLElement | null)?.tagName;
       const isInput = tag === 'INPUT' || tag === 'TEXTAREA';
       if (isInput) return;
 
-      if (!started && (e.key === 'Enter' || e.key === ' ')) {
-        e.preventDefault();
-        handleStartGame();
-      } else if (e.key === 'm' || e.key === 'M') {
+      if (e.key === 'm' || e.key === 'M') {
         handleToggleMute();
       } else if (e.key === 'h' || e.key === 'H') {
         setCleanMode((prev) => !prev);
       }
     };
+    window.addEventListener('pointerdown', unlockAudio, { once: true });
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleStartGame, handleToggleMute, started]);
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [handleToggleMute]);
 
   // Simulation handlers for Streamer Studio Testing
   const handleSimulateChat = useCallback(
     (username: string, comment: string) => {
       soundSynth.unlock();
-      if (!started) {
-        setStarted(true);
-        engineRef.current?.setGameStarted(true);
-      }
       const parsed = parseChatOrder(comment, true);
       if (!parsed) {
         pushFeed({
@@ -312,16 +296,12 @@ export default function App() {
         isVip: false,
       });
     },
-    [pushFeed, started],
+    [pushFeed],
   );
 
   const handleSimulateProduct = useCallback(
     (username: string, productId: ProductId) => {
       soundSynth.unlock();
-      if (!started) {
-        setStarted(true);
-        engineRef.current?.setGameStarted(true);
-      }
       const prod = PRODUCT_CATALOG[productId];
       pushFeed({
         id: `sim_prod_${Date.now()}`,
@@ -337,7 +317,7 @@ export default function App() {
         isVip: false,
       });
     },
-    [pushFeed, started],
+    [pushFeed],
   );
 
   const handleSimulateJoin = useCallback(
@@ -362,10 +342,6 @@ export default function App() {
   const handleSimulateGift = useCallback(
     (username: string, giftName: string, diamonds: number) => {
       soundSynth.unlock();
-      if (!started) {
-        setStarted(true);
-        engineRef.current?.setGameStarted(true);
-      }
       const keys = Object.keys(PRODUCT_CATALOG) as ProductId[];
       const randomProd = PRODUCT_CATALOG[keys[Math.floor(Math.random() * keys.length)]];
       pushFeed({
@@ -385,7 +361,7 @@ export default function App() {
         diamondCount: diamonds,
       });
     },
-    [pushFeed, started],
+    [pushFeed],
   );
 
   return (
@@ -440,212 +416,134 @@ export default function App() {
         </div>
 
         {/* TOP HUD (Compact, <= 12% viewport height, static indicators) */}
-        {started && (
-          <header className="pointer-events-none relative z-10 flex flex-col gap-1.5 p-2.5">
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-700/80 bg-slate-950/88 px-3 py-2 shadow-lg">
-              <div className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-600 text-xs font-extrabold text-white">
-                  24
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-display text-xs font-bold tracking-tight text-white">
-                      TOKO LIVE 24
-                    </span>
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
-                        tiktokStatus === 'connected'
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-amber-400 text-slate-950'
-                      }`}
-                    >
-                      {tiktokStatus === 'connected' ? `LIVE @${tiktokUsername}` : 'STUDIO'}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex items-center gap-2.5 text-[10px] font-semibold text-slate-300">
-                    <span className="flex items-center gap-1 tabular-nums">
-                      <ShoppingBag className="h-3 w-3 text-emerald-400" />
-                      {hud.ordersServed} Terjual
-                    </span>
-                    <span className="flex items-center gap-1 tabular-nums">
-                      <Users className="h-3 w-3 text-sky-400" />
-                      {viewerCount > 0 ? viewerCount : hud.visitorCount} Tamu
-                    </span>
-                  </div>
-                </div>
+        <header className="pointer-events-none relative z-10 flex flex-col gap-1.5 p-2.5">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-700/80 bg-slate-950/88 px-3 py-2 shadow-lg">
+            <div className="flex items-center gap-2">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-600 text-xs font-extrabold text-white">
+                24
               </div>
-
-              <div className="text-right">
-                <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                  Omzet Kasir
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-display text-xs font-bold tracking-tight text-white">
+                    TOKO LIVE 24
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                      tiktokStatus === 'connected'
+                        ? 'bg-rose-600 text-white'
+                        : tiktokStatus === 'connecting'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {tiktokStatus === 'connected'
+                      ? `LIVE @${tiktokUsername}`
+                      : tiktokStatus === 'connecting'
+                        ? `CONNECTING @${tiktokUsername}`
+                        : `@${tiktokUsername || 'bluepitox'}`}
+                  </span>
                 </div>
-                <div className="font-display text-sm font-extrabold text-amber-300 tabular-nums">
-                  {formatRupiah(hud.revenue)}
+                <div className="mt-0.5 flex items-center gap-2.5 text-[10px] font-semibold text-slate-300">
+                  <span className="flex items-center gap-1 tabular-nums">
+                    <ShoppingBag className="h-3 w-3 text-emerald-400" />
+                    {hud.ordersServed} Terjual
+                  </span>
+                  <span className="flex items-center gap-1 tabular-nums">
+                    <Users className="h-3 w-3 text-sky-400" />
+                    {viewerCount > 0 ? viewerCount : hud.visitorCount} Tamu
+                  </span>
                 </div>
               </div>
             </div>
 
-            {/* Rush Boost Bar */}
-            <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/85 px-2.5 py-1">
-              <Flame
-                className={`h-3.5 w-3.5 shrink-0 ${
-                  hud.rushActive ? 'text-amber-400' : 'text-rose-400'
+            <div className="text-right">
+              <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                Omzet Kasir
+              </div>
+              <div className="font-display text-sm font-extrabold text-amber-300 tabular-nums">
+                {formatRupiah(hud.revenue)}
+              </div>
+            </div>
+          </div>
+
+          {/* Rush Boost Bar */}
+          <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/85 px-2.5 py-1">
+            <Flame
+              className={`h-3.5 w-3.5 shrink-0 ${
+                hud.rushActive ? 'text-amber-400' : 'text-rose-400'
+              }`}
+            />
+            <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-800">
+              <div
+                style={{ width: `${hud.rushMeter}%` }}
+                className={`h-full transition-all duration-200 ${
+                  hud.rushActive ? 'bg-amber-400' : 'bg-rose-500'
                 }`}
               />
-              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-800">
-                <div
-                  style={{ width: `${hud.rushMeter}%` }}
-                  className={`h-full transition-all duration-200 ${
-                    hud.rushActive ? 'bg-amber-400' : 'bg-rose-500'
-                  }`}
-                />
-              </div>
-              <span className="text-[10px] font-extrabold tracking-tight text-slate-200 tabular-nums">
-                {hud.rushActive ? `RUSH 2x (${hud.rushSecondsLeft}s)` : `LIKE ${hud.rushMeter}%`}
-              </span>
             </div>
-          </header>
-        )}
+            <span className="text-[10px] font-extrabold tracking-tight text-slate-200 tabular-nums">
+              {hud.rushActive ? `RUSH 2x (${hud.rushSecondsLeft}s)` : `LIKE ${hud.rushMeter}%`}
+            </span>
+          </div>
+        </header>
 
         {/* Spacer keeping >85% center viewport completely open */}
         <div className="pointer-events-none flex-1" />
 
         {/* BOTTOM CHAT ORDER TICKER & QUICK ACTION STRIP */}
-        {started && (
-          <footer className="relative z-10 flex flex-col gap-1.5 p-2.5">
-            <div className="pointer-events-none flex flex-col gap-1">
-              {feed.map((entry, idx) => (
-                <div
-                  key={entry.id}
-                  style={{ opacity: idx === 0 ? 1 : idx === 1 ? 0.8 : 0.6 }}
-                  className="flex items-center gap-1.5 rounded-lg border border-slate-800/90 bg-slate-950/88 px-2.5 py-1 text-[11px] shadow"
-                >
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-sm"
-                    style={{ backgroundColor: entry.accentHex }}
-                  />
-                  <span className="truncate font-bold text-white">{entry.user}</span>
-                  <span className="truncate text-slate-300">{entry.text}</span>
-                </div>
-              ))}
-            </div>
+        <footer className="relative z-10 flex flex-col gap-1.5 p-2.5">
+          <div className="pointer-events-none flex flex-col gap-1">
+            {feed.map((entry, idx) => (
+              <div
+                key={entry.id}
+                style={{ opacity: idx === 0 ? 1 : idx === 1 ? 0.8 : 0.6 }}
+                className="flex items-center gap-1.5 rounded-lg border border-slate-800/90 bg-slate-950/88 px-2.5 py-1 text-[11px] shadow"
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-sm"
+                  style={{ backgroundColor: entry.accentHex }}
+                />
+                <span className="truncate font-bold text-white">{entry.user}</span>
+                <span className="truncate text-slate-300">{entry.text}</span>
+              </div>
+            ))}
+          </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/92 px-2.5 py-1.5">
-              <span className="truncate text-[10px] font-semibold text-amber-300">
-                Ketik: @rokok @kopi @mie @minuman @snack @roti @es @baterai
-              </span>
-              <div className="flex shrink-0 items-center gap-1">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/92 px-2.5 py-1.5">
+            <span className="truncate text-[10px] font-semibold text-amber-300">
+              Ketik: @rokok @kopi @mie @minuman @snack @roti @es @baterai
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                title="Mute / Unmute (M)"
+                className="flex h-6 w-6 items-center justify-center rounded-md bg-slate-800 text-slate-200 hover:bg-slate-700"
+              >
+                {muted ? <VolumeX className="h-3.5 w-3.5 text-rose-400" /> : <Volume2 className="h-3.5 w-3.5" />}
+              </button>
+              {cleanMode ? (
                 <button
                   type="button"
-                  onClick={handleToggleMute}
-                  title="Mute / Unmute (M)"
-                  className="flex h-6 w-6 items-center justify-center rounded-md bg-slate-800 text-slate-200 hover:bg-slate-700"
+                  onClick={() => setCleanMode(false)}
+                  title="Tampilkan Panel Studio (H)"
+                  className="flex h-6 items-center gap-1 rounded-md bg-slate-800 px-1.5 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
                 >
-                  {muted ? <VolumeX className="h-3.5 w-3.5 text-rose-400" /> : <Volume2 className="h-3.5 w-3.5" />}
+                  <Eye className="h-3 w-3" />
                 </button>
-                {cleanMode ? (
-                  <button
-                    type="button"
-                    onClick={() => setCleanMode(false)}
-                    title="Tampilkan Panel Studio (H)"
-                    className="flex h-6 items-center gap-1 rounded-md bg-slate-800 px-1.5 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
-                  >
-                    <Eye className="h-3 w-3" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setMobilePanelOpen((p) => !p)}
-                    className="flex h-6 items-center gap-1 rounded-md bg-blue-600 px-2 text-[10px] font-bold text-white lg:hidden"
-                  >
-                    <PanelRightOpen className="h-3 w-3" />
-                    <span>Studio</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </footer>
-        )}
-
-        {/* TITLE SCREEN OVERLAY (Atmospheric Orbiting Minimarket behind it) */}
-        {!started && (
-          <div className="absolute inset-0 z-20 flex flex-col justify-between bg-gradient-to-b from-slate-950/88 via-slate-950/25 to-slate-950/95 p-5">
-            {/* Custom SVG Title Lockup in calm upper area */}
-            <div className="mt-4 flex flex-col items-center text-center">
-              <svg
-                viewBox="0 0 320 112"
-                className="w-full max-w-[300px] drop-shadow-[0_6px_18px_rgba(0,0,0,0.6)]"
-                aria-label="Kasir Minimarket Live"
-              >
-                <rect x="8" y="8" width="304" height="96" rx="18" fill="#0f172a" stroke="#334155" strokeWidth="2.5" />
-                <rect x="8" y="8" width="304" height="12" rx="6" fill="#e11d48" />
-                <rect x="8" y="20" width="304" height="8" fill="#1d4ed8" />
-                <rect x="8" y="28" width="304" height="5" fill="#facc15" />
-                <text
-                  x="160"
-                  y="62"
-                  textAnchor="middle"
-                  fill="#ffffff"
-                  fontFamily="Space Grotesk, sans-serif"
-                  fontWeight="800"
-                  fontSize="24"
-                  letterSpacing="0.5"
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setMobilePanelOpen((p) => !p)}
+                  className="flex h-6 items-center gap-1 rounded-md bg-blue-600 px-2 text-[10px] font-bold text-white lg:hidden"
                 >
-                  KASIR MINIMARKET
-                </text>
-                <rect x="96" y="72" width="128" height="22" rx="6" fill="#e11d48" />
-                <text
-                  x="160"
-                  y="87"
-                  textAnchor="middle"
-                  fill="#ffffff"
-                  fontFamily="Plus Jakarta Sans, sans-serif"
-                  fontWeight="800"
-                  fontSize="12"
-                  letterSpacing="1.6"
-                >
-                  TIKTOK LIVE 3D
-                </text>
-              </svg>
-              <p className="mt-2.5 max-w-[270px] rounded-lg bg-slate-950/80 px-3 py-1.5 text-xs font-medium text-slate-200">
-                Penjaga toko AI mengambilkan pesanan chat penonton secara real-time.
-              </p>
+                  <PanelRightOpen className="h-3 w-3" />
+                  <span>Studio</span>
+                </button>
+              )}
             </div>
-
-            {/* Bottom Start & Optional @username Live Connect */}
-            <form
-              onSubmit={handleStartGame}
-              className="flex flex-col gap-2.5 rounded-2xl border border-slate-700/90 bg-slate-950/92 p-4 shadow-2xl"
-            >
-              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
-                Username TikTok Live (Opsional)
-              </label>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
-                  @
-                </span>
-                <input
-                  type="text"
-                  value={titleUsername}
-                  onChange={(e) => setTitleUsername(e.target.value)}
-                  placeholder="username_kamu (kosongkan untuk uji coba)"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 py-2.5 pl-7 pr-3 text-xs font-semibold text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full rounded-xl bg-amber-400 py-3 font-display text-sm font-extrabold tracking-wide text-slate-950 shadow-lg transition hover:bg-amber-300 active:scale-[0.99]"
-              >
-                BUKA TOKO &amp; MULAI LIVE
-              </button>
-
-              <p className="text-center text-[10px] font-medium text-slate-400">
-                Enter Mulai · Ketik @rokok/@kopi/@mie di Chat · M Suara · H Mode Bersih
-              </p>
-            </form>
           </div>
-        )}
+        </footer>
       </div>
 
       {/* STREAMER STUDIO PANEL (Outside 9:16 frame on desktop, drawer on mobile) */}

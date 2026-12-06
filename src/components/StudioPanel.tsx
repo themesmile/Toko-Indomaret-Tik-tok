@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Gift,
   Heart,
@@ -58,9 +58,15 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
   onSimulateLike,
   onSimulateGift,
 }) => {
-  const [inputHandle, setInputHandle] = useState(tiktokUsername || '');
+  const [inputHandle, setInputHandle] = useState(tiktokUsername || 'bluepitox');
   const [testUser, setTestUser] = useState('pembeli_live');
   const [testComment, setTestComment] = useState('bang pesan @rokok satu');
+
+  useEffect(() => {
+    if (tiktokUsername) {
+      setInputHandle(tiktokUsername);
+    }
+  }, [tiktokUsername]);
 
   const isConnected = tiktokStatus === 'connected';
   const isConnecting = tiktokStatus === 'connecting';

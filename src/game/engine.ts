@@ -136,7 +136,7 @@ export class MinimarketGameEngine {
   private cameraShake = 0;
   private cameraZoom = 1.0;
   private targetCameraZoom = 1.0;
-  private gameStarted = false;
+  private gameStarted = true;
   private titleOrbitAngle = 0;
 
   private revenue = 0;
