@@ -65,8 +65,37 @@ function makeContactShadow(
   return mesh;
 }
 
-export function createProductProp(productId: ProductId): THREE.Group {
+export function createProductProp(
+  productId: ProductId,
+  customColorHex?: string,
+): THREE.Group {
   const group = new THREE.Group();
+
+  if (customColorHex) {
+    const colorNum = new THREE.Color(customColorHex).getHex();
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.24, 0.18),
+      new THREE.MeshStandardMaterial({ color: colorNum, roughness: 0.42 }),
+    );
+    box.position.y = 0.12;
+    const strap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.25, 0.06, 0.19),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }),
+    );
+    strap.position.y = 0.18;
+    const tag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.11, 0.08, 0.2),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35 }),
+    );
+    tag.position.y = 0.11;
+    group.add(box, strap, tag);
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+      }
+    });
+    return group;
+  }
 
   switch (productId) {
     case 'rokok': {
@@ -582,7 +611,11 @@ export function buildMinimarketScene(
   const shelfItems: Partial<Record<ProductId, THREE.Group>> = {};
 
   const whiteMetalMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.25 }),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.25 }),
+    disposables,
+  );
+  const darkRackMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.45 }),
     disposables,
   );
   const slateTrimMat = trackMat(
@@ -591,6 +624,10 @@ export function buildMinimarketScene(
   );
   const blueBrandMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.4 }),
+    disposables,
+  );
+  const navyWallMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x172554, roughness: 0.72 }),
     disposables,
   );
   const redBrandMat = trackMat(
@@ -602,7 +639,7 @@ export function buildMinimarketScene(
     disposables,
   );
   const wallMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.85 }),
+    new THREE.MeshStandardMaterial({ color: 0x3b5978, roughness: 0.82 }),
     disposables,
   );
   const glassMat = trackMat(
@@ -732,6 +769,29 @@ export function buildMinimarketScene(
   leftWall.receiveShadow = true;
   leftWall.castShadow = true;
 
+  // Lower midnight-navy wainscoting + golden trim along interior walls
+  const backWainscot = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(11.2, 1.15, 0.05), disposables),
+    navyWallMat,
+  );
+  backWainscot.position.set(0, 0.575, -5.26);
+  const backTrimGold = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(11.2, 0.08, 0.07), disposables),
+    yellowBrandMat,
+  );
+  backTrimGold.position.set(0, 1.17, -5.25);
+
+  const leftWainscot = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.05, 1.15, 10.6), disposables),
+    navyWallMat,
+  );
+  leftWainscot.position.set(-5.46, 0.575, -0.1);
+  const leftTrimGold = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.07, 0.08, 10.6), disposables),
+    yellowBrandMat,
+  );
+  leftTrimGold.position.set(-5.45, 1.17, -0.1);
+
   // Brand tri-stripe running along upper interior walls
   const backStripeRed = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(11.2, 0.22, 0.04), disposables),
@@ -765,6 +825,10 @@ export function buildMinimarketScene(
   storeGroup.add(
     backWall,
     leftWall,
+    backWainscot,
+    backTrimGold,
+    leftWainscot,
+    leftTrimGold,
     backStripeRed,
     backStripeBlue,
     leftStripeRed,
@@ -775,7 +839,7 @@ export function buildMinimarketScene(
   // 4. Front Storefront Glass & Sliding Automatic Doors + Fascia Signboard
   const frontFascia = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(11.5, 0.95, 0.35), disposables),
-    whiteMetalMat,
+    navyWallMat,
   );
   frontFascia.position.set(0, 3.45, 5.25);
   frontFascia.castShadow = true;
@@ -846,10 +910,10 @@ export function buildMinimarketScene(
   const cashierGroup = new THREE.Group();
   cashierGroup.position.set(-3.3, 0, -1.6);
 
-  // Main counter desk
+  // Main counter desk (vivid cobalt blue body + crimson accent stripe)
   const counterBase = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.85, 0.95, 3.2), disposables),
-    whiteMetalMat,
+    blueBrandMat,
   );
   counterBase.position.y = 0.475;
   counterBase.castShadow = true;
@@ -857,7 +921,7 @@ export function buildMinimarketScene(
 
   const counterStripe = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.88, 0.18, 3.22), disposables),
-    blueBrandMat,
+    redBrandMat,
   );
   counterStripe.position.y = 0.76;
 
@@ -946,13 +1010,13 @@ export function buildMinimarketScene(
   batteryStand.position.set(-3.2, 0, 0.65);
   const standBody = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.7, 1.35, 0.7), disposables),
-    whiteMetalMat,
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.45 }), disposables),
   );
   standBody.position.y = 0.675;
   standBody.castShadow = true;
   const standHeader = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.74, 0.18, 0.74), disposables),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.4 }), disposables),
+    yellowBrandMat,
   );
   standHeader.position.y = 1.42;
   batteryStand.add(standBody, standHeader);
@@ -969,7 +1033,7 @@ export function buildMinimarketScene(
   chillerGroup.position.set(-2.2, 0, -4.7);
   const chillerFrame = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(2.5, 2.6, 0.9), disposables),
-    whiteMetalMat,
+    navyWallMat,
   );
   chillerFrame.position.y = 1.3;
   chillerFrame.castShadow = true;
@@ -1114,12 +1178,22 @@ export function buildMinimarketScene(
     for (const sy of [0.22, 0.65, 1.08]) {
       const shelf = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(2.26, 0.06, 0.84), disposables),
-        whiteMetalMat,
+        darkRackMat,
       );
       shelf.position.y = sy;
       shelf.castShadow = true;
       shelf.receiveShadow = true;
       g.add(shelf);
+
+      // Colored front & back price rails on each shelf for high-contrast retail look
+      for (const railZ of [-0.425, 0.425]) {
+        const rail = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(2.26, 0.04, 0.02), disposables),
+          headerColor,
+        );
+        rail.position.set(0, sy, railZ);
+        g.add(rail);
+      }
 
       for (const sideZ of [-0.24, 0.24]) {
         for (let px = -0.85; px <= 0.85; px += 0.42) {
@@ -1145,7 +1219,7 @@ export function buildMinimarketScene(
   freezerGroup.position.set(3.9, 0, 2.6);
   const freezerBody = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(1.75, 0.88, 0.95), disposables),
-    whiteMetalMat,
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x0e7490, roughness: 0.38 }), disposables),
   );
   freezerBody.position.y = 0.44;
   freezerBody.castShadow = true;

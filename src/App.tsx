@@ -17,11 +17,7 @@ import {
   type ProjectedLabel,
 } from './game/engine';
 import {
-  PRODUCT_CATALOG,
-  formatRupiah,
-  parseChatOrder,
   type ClientToServerEvent,
-  type ProductId,
   type ServerToClientEvent,
   type TikTokConnectionState,
 } from './shared/catalog';
@@ -47,7 +43,6 @@ export default function App() {
   const [statusMessage, setStatusMessage] = useState(
     'Menghubungkan otomatis ke TikTok Live @bluepitox...',
   );
-  const [allowPlainKeywords, setAllowPlainKeywords] = useState(true);
   const [viewerCount, setViewerCount] = useState(0);
 
   const [muted, setMuted] = useState(false);
@@ -57,7 +52,7 @@ export default function App() {
     revenue: 0,
     ordersServed: 0,
     queueCount: 0,
-    visitorCount: 2,
+    visitorCount: 0,
     rushMeter: 0,
     rushActive: false,
     rushSecondsLeft: 0,
@@ -66,9 +61,9 @@ export default function App() {
 
   const [feed, setFeed] = useState<TickerFeedItem[]>([
     {
-      id: 'welcome_1',
+      id: 'ready_1',
       user: 'TOKO LIVE 24',
-      text: 'Ketik @rokok, @kopi, @mie, @minuman di chat!',
+      text: 'Menunggu pengunjung & pesanan @namabarang dari live...',
       accentHex: '#38bdf8',
     },
   ]);
@@ -85,12 +80,11 @@ export default function App() {
     const engine = new MinimarketGameEngine(mount, {
       onHudUpdate: (snapshot) => setHud(snapshot),
       onLabelsUpdate: (nextLabels) => setLabels(nextLabels),
-      onOrderCompleted: (order, earned) => {
-        const prod = PRODUCT_CATALOG[order.productId];
+      onOrderCompleted: (order) => {
         pushFeed({
           id: `done_${order.id}`,
-          user: `@${order.username}`,
-          text: `dilayani ${prod.shortLabel} (+${formatRupiah(earned)})`,
+          user: order.username.replace(/^@+/, ''),
+          text: `menerima ${order.itemLabel}`,
           accentHex: order.isVip ? '#facc15' : '#22c55e',
           isVip: order.isVip,
         });
@@ -126,26 +120,29 @@ export default function App() {
             if (msg.uniqueId) setTiktokUsername(msg.uniqueId);
             if (msg.message) setStatusMessage(msg.message);
           } else if (msg.type === 'tiktok:order') {
-            const prod = PRODUCT_CATALOG[msg.productId];
             pushFeed({
               id: msg.id,
-              user: `@${msg.username}`,
-              text: `pesan ${prod.command}`,
-              accentHex: prod.accentHex,
+              user: msg.username.replace(/^@+/, ''),
+              text: `pesan ${msg.commandText}`,
+              accentHex: msg.accentHex,
             });
             engine?.enqueueOrder({
               id: msg.id,
               username: msg.username,
               nickname: msg.nickname,
               productId: msg.productId,
+              itemLabel: msg.itemLabel,
+              commandText: msg.commandText,
+              price: msg.price,
+              accentHex: msg.accentHex,
+              isCustom: msg.isCustom,
               isVip: false,
             });
           } else if (msg.type === 'tiktok:gift') {
-            const prod = PRODUCT_CATALOG[msg.productId];
             pushFeed({
               id: msg.id,
-              user: `@${msg.username}`,
-              text: `kirim ${msg.giftName} x${msg.repeatCount} (VIP ${prod.shortLabel})`,
+              user: msg.username.replace(/^@+/, ''),
+              text: `kirim ${msg.giftName} x${msg.repeatCount} (VIP ${msg.itemLabel})`,
               accentHex: '#facc15',
               isVip: true,
             });
@@ -154,6 +151,11 @@ export default function App() {
               username: msg.username,
               nickname: msg.nickname,
               productId: msg.productId,
+              itemLabel: msg.itemLabel,
+              commandText: msg.commandText,
+              price: msg.price,
+              accentHex: msg.accentHex,
+              isCustom: false,
               isVip: true,
               giftName: msg.giftName,
               diamondCount: msg.diamondCount,
@@ -164,15 +166,21 @@ export default function App() {
             engine?.handleViewerJoin(msg.username, msg.nickname);
             pushFeed({
               id: `join_${msg.timestamp}_${msg.username}`,
-              user: `@${msg.username}`,
+              user: msg.username.replace(/^@+/, ''),
               text: 'masuk ke minimarket',
               accentHex: '#38bdf8',
+            });
+            pushFeed({
+              id: `greet_${msg.timestamp}_${msg.username}`,
+              user: 'Penjaga Toko',
+              text: 'hai kakak pesan barangmu dengan ketik @namabarang di kolom komentar ya!',
+              accentHex: '#1d4ed8',
             });
           } else if (msg.type === 'tiktok:social') {
             engine?.handleLikes(msg.action === 'share' ? 12 : 6);
             pushFeed({
               id: `soc_${msg.timestamp}_${msg.username}`,
-              user: `@${msg.username}`,
+              user: msg.username.replace(/^@+/, ''),
               text: msg.action === 'share' ? 'bagikan Live!' : 'ikuti toko!',
               accentHex: '#ec4899',
             });
@@ -214,23 +222,14 @@ export default function App() {
       sendWs({
         type: 'tiktok:connect',
         uniqueId: clean,
-        allowPlainKeywords,
       });
     },
-    [allowPlainKeywords, sendWs],
+    [sendWs],
   );
 
   const handleDisconnectTikTok = useCallback(() => {
     sendWs({ type: 'tiktok:disconnect' });
   }, [sendWs]);
-
-  const handleTogglePlainKeywords = useCallback(
-    (enabled: boolean) => {
-      setAllowPlainKeywords(enabled);
-      sendWs({ type: 'tiktok:config', allowPlainKeywords: enabled });
-    },
-    [sendWs],
-  );
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -268,102 +267,6 @@ export default function App() {
     };
   }, [handleToggleMute]);
 
-  // Simulation handlers for Streamer Studio Testing
-  const handleSimulateChat = useCallback(
-    (username: string, comment: string) => {
-      soundSynth.unlock();
-      const parsed = parseChatOrder(comment, true);
-      if (!parsed) {
-        pushFeed({
-          id: `sim_msg_${Date.now()}`,
-          user: `@${username}`,
-          text: comment,
-          accentHex: '#64748b',
-        });
-        return;
-      }
-      pushFeed({
-        id: `sim_ord_${Date.now()}`,
-        user: `@${username}`,
-        text: `pesan ${parsed.product.command}`,
-        accentHex: parsed.product.accentHex,
-      });
-      engineRef.current?.enqueueOrder({
-        id: `sim_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        username,
-        nickname: username,
-        productId: parsed.product.id,
-        isVip: false,
-      });
-    },
-    [pushFeed],
-  );
-
-  const handleSimulateProduct = useCallback(
-    (username: string, productId: ProductId) => {
-      soundSynth.unlock();
-      const prod = PRODUCT_CATALOG[productId];
-      pushFeed({
-        id: `sim_prod_${Date.now()}`,
-        user: `@${username}`,
-        text: `pesan ${prod.command}`,
-        accentHex: prod.accentHex,
-      });
-      engineRef.current?.enqueueOrder({
-        id: `sim_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        username,
-        nickname: username,
-        productId,
-        isVip: false,
-      });
-    },
-    [pushFeed],
-  );
-
-  const handleSimulateJoin = useCallback(
-    (username: string) => {
-      soundSynth.unlock();
-      engineRef.current?.handleViewerJoin(username, username);
-      pushFeed({
-        id: `sim_join_${Date.now()}`,
-        user: `@${username}`,
-        text: 'masuk ke minimarket',
-        accentHex: '#38bdf8',
-      });
-    },
-    [pushFeed],
-  );
-
-  const handleSimulateLike = useCallback((count: number) => {
-    soundSynth.unlock();
-    engineRef.current?.handleLikes(count);
-  }, []);
-
-  const handleSimulateGift = useCallback(
-    (username: string, giftName: string, diamonds: number) => {
-      soundSynth.unlock();
-      const keys = Object.keys(PRODUCT_CATALOG) as ProductId[];
-      const randomProd = PRODUCT_CATALOG[keys[Math.floor(Math.random() * keys.length)]];
-      pushFeed({
-        id: `sim_gift_${Date.now()}`,
-        user: `@${username}`,
-        text: `kirim ${giftName} (VIP ${randomProd.shortLabel})`,
-        accentHex: '#facc15',
-        isVip: true,
-      });
-      engineRef.current?.enqueueOrder({
-        id: `vip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        username,
-        nickname: username,
-        productId: randomProd.id,
-        isVip: true,
-        giftName,
-        diamondCount: diamonds,
-      });
-    },
-    [pushFeed],
-  );
-
   return (
     <div className="relative flex h-dvh w-screen items-center justify-center gap-6 overflow-hidden bg-[#070b14] p-0 sm:p-4">
       {/* PORTRAIT 9:16 TIKTOK LIVE STAGE */}
@@ -388,12 +291,12 @@ export default function App() {
               {label.subtitle && (
                 <div
                   style={{ borderColor: label.accentHex }}
-                  className={`whitespace-nowrap rounded-md border bg-slate-950/92 px-2 py-0.5 text-[10px] font-bold shadow-md ${
-                    label.isVip
-                      ? 'text-amber-300'
-                      : label.isWorker
-                        ? 'text-sky-200'
-                        : 'text-white'
+                  className={`rounded-md border bg-slate-950/92 px-2 py-0.5 text-[10px] font-bold shadow-md ${
+                    label.isWorker
+                      ? 'max-w-[175px] whitespace-normal text-center leading-tight text-sky-200'
+                      : label.isVip
+                        ? 'whitespace-nowrap text-amber-300'
+                        : 'whitespace-nowrap text-white'
                   }`}
                 >
                   {label.isVip && <Crown className="mr-1 inline h-2.5 w-2.5 text-amber-400" />}
@@ -418,50 +321,51 @@ export default function App() {
         {/* TOP HUD (Compact, <= 12% viewport height, static indicators) */}
         <header className="pointer-events-none relative z-10 flex flex-col gap-1.5 p-2.5">
           <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-700/80 bg-slate-950/88 px-3 py-2 shadow-lg">
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-600 text-xs font-extrabold text-white">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-600 text-xs font-extrabold text-white">
                 24
               </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-display text-xs font-bold tracking-tight text-white">
-                    TOKO LIVE 24
-                  </span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
-                      tiktokStatus === 'connected'
-                        ? 'bg-rose-600 text-white'
-                        : tiktokStatus === 'connecting'
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'bg-slate-700 text-slate-200'
-                    }`}
-                  >
-                    {tiktokStatus === 'connected'
-                      ? `LIVE @${tiktokUsername}`
+              <div className="min-w-0">
+                <div className="font-display truncate text-xs font-bold tracking-tight text-white">
+                  TOKO LIVE 24
+                </div>
+                <span
+                  className={`mt-0.5 inline-block rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                    tiktokStatus === 'connected'
+                      ? 'bg-rose-600 text-white'
                       : tiktokStatus === 'connecting'
-                        ? `CONNECTING @${tiktokUsername}`
-                        : `@${tiktokUsername || 'bluepitox'}`}
-                  </span>
-                </div>
-                <div className="mt-0.5 flex items-center gap-2.5 text-[10px] font-semibold text-slate-300">
-                  <span className="flex items-center gap-1 tabular-nums">
-                    <ShoppingBag className="h-3 w-3 text-emerald-400" />
-                    {hud.ordersServed} Terjual
-                  </span>
-                  <span className="flex items-center gap-1 tabular-nums">
-                    <Users className="h-3 w-3 text-sky-400" />
-                    {viewerCount > 0 ? viewerCount : hud.visitorCount} Tamu
-                  </span>
-                </div>
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-slate-700 text-slate-200'
+                  }`}
+                >
+                  {tiktokStatus === 'connected'
+                    ? `LIVE @${tiktokUsername}`
+                    : tiktokStatus === 'connecting'
+                      ? `CONNECTING @${tiktokUsername}`
+                      : `@${tiktokUsername || 'bluepitox'}`}
+                </span>
               </div>
             </div>
 
-            <div className="text-right">
-              <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                Omzet Kasir
+            <div className="flex shrink-0 items-center gap-3">
+              <div className="text-right">
+                <div className="flex items-center justify-end gap-1 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                  <Users className="h-3 w-3 text-sky-400" />
+                  <span>Pengunjung</span>
+                </div>
+                <div className="font-display text-sm font-extrabold text-sky-300 tabular-nums">
+                  {viewerCount > 0 ? viewerCount : hud.visitorCount}
+                </div>
               </div>
-              <div className="font-display text-sm font-extrabold text-amber-300 tabular-nums">
-                {formatRupiah(hud.revenue)}
+              <div className="h-6 w-px bg-slate-800" />
+              <div className="text-right">
+                <div className="flex items-center justify-end gap-1 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                  <ShoppingBag className="h-3 w-3 text-emerald-400" />
+                  <span>Terjual</span>
+                </div>
+                <div className="font-display text-sm font-extrabold text-emerald-300 tabular-nums">
+                  {hud.ordersServed}
+                </div>
               </div>
             </div>
           </div>
@@ -497,21 +401,29 @@ export default function App() {
               <div
                 key={entry.id}
                 style={{ opacity: idx === 0 ? 1 : idx === 1 ? 0.8 : 0.6 }}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-800/90 bg-slate-950/88 px-2.5 py-1 text-[11px] shadow"
+                className="flex items-start gap-1.5 rounded-lg border border-slate-800/90 bg-slate-950/88 px-2.5 py-1 text-[11px] shadow"
               >
                 <span
-                  className="h-2 w-2 shrink-0 rounded-sm"
+                  className="mt-1 h-2 w-2 shrink-0 rounded-sm"
                   style={{ backgroundColor: entry.accentHex }}
                 />
-                <span className="truncate font-bold text-white">{entry.user}</span>
-                <span className="truncate text-slate-300">{entry.text}</span>
+                <span className="shrink-0 font-bold text-white">{entry.user}</span>
+                <span
+                  className={
+                    entry.user === 'Penjaga Toko'
+                      ? 'leading-snug text-sky-200'
+                      : 'truncate text-slate-300'
+                  }
+                >
+                  {entry.text}
+                </span>
               </div>
             ))}
           </div>
 
           <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/92 px-2.5 py-1.5">
             <span className="truncate text-[10px] font-semibold text-amber-300">
-              Ketik: @rokok @kopi @mie @minuman @snack @roti @es @baterai
+              Pesan di chat live: @namabarang (bebas)
             </span>
             <div className="flex shrink-0 items-center gap-1">
               <button
@@ -559,23 +471,16 @@ export default function App() {
             tiktokStatus={tiktokStatus}
             tiktokUsername={tiktokUsername}
             statusMessage={statusMessage}
-            allowPlainKeywords={allowPlainKeywords}
             muted={muted}
             zoom={zoom}
             onConnect={handleConnectTikTok}
             onDisconnect={handleDisconnectTikTok}
-            onTogglePlainKeywords={handleTogglePlainKeywords}
             onToggleMute={handleToggleMute}
             onChangeZoom={handleZoomChange}
             onToggleCleanMode={() => {
               setCleanMode(true);
               setMobilePanelOpen(false);
             }}
-            onSimulateChat={handleSimulateChat}
-            onSimulateProduct={handleSimulateProduct}
-            onSimulateJoin={handleSimulateJoin}
-            onSimulateLike={handleSimulateLike}
-            onSimulateGift={handleSimulateGift}
           />
         </div>
       )}

@@ -41,19 +41,27 @@ export interface StoreTexturePack {
 }
 
 export function createStoreTextures(maxAnisotropy: number): StoreTexturePack {
-  // 1. Clean ceramic floor tiles
+  // 1. Warm sandstone & terracotta-cream ceramic floor tiles (contrasts walls & dark racks)
   const floor = makeCanvas(512, 512);
-  floor.ctx.fillStyle = '#f3f5f8';
+  floor.ctx.fillStyle = '#d8c7ad';
   floor.ctx.fillRect(0, 0, 512, 512);
   const step = 128;
   for (let y = 0; y < 512; y += step) {
     for (let x = 0; x < 512; x += step) {
       const checker = ((x / step) + (y / step)) % 2 === 0;
-      floor.ctx.fillStyle = checker ? '#f8fafc' : '#eef2f6';
-      floor.ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+      floor.ctx.fillStyle = checker ? '#e5d6be' : '#cbb799';
+      floor.ctx.fillRect(x + 3, y + 3, step - 6, step - 6);
+
+      // Subtle inner tile bevel & stone speckle
+      floor.ctx.fillStyle = checker ? '#efe2cd' : '#d5c2a6';
+      floor.ctx.fillRect(x + 6, y + 6, step - 12, 4);
+      floor.ctx.fillStyle = 'rgba(120, 95, 65, 0.14)';
+      floor.ctx.fillRect(x + 28, y + 36, 4, 4);
+      floor.ctx.fillRect(x + 84, y + 72, 3, 3);
+      floor.ctx.fillRect(x + 52, y + 98, 4, 3);
     }
   }
-  floor.ctx.strokeStyle = '#cbd5e1';
+  floor.ctx.strokeStyle = '#9c8669';
   floor.ctx.lineWidth = 4;
   for (let i = 0; i <= 512; i += step) {
     floor.ctx.beginPath();
@@ -178,13 +186,16 @@ export function createStoreTextures(maxAnisotropy: number): StoreTexturePack {
   mat.ctx.fillText('SELAMAT DATANG', 128, 72);
   const welcomeMat = finalizeTexture(mat.canvas, maxAnisotropy);
 
-  // 7. Gondola back pegboard
+  // 7. Gondola back pegboard (deep charcoal-slate so bright snacks & noodles pop)
   const peg = makeCanvas(256, 256);
-  peg.ctx.fillStyle = '#e2e8f0';
+  peg.ctx.fillStyle = '#1e293b';
   peg.ctx.fillRect(0, 0, 256, 256);
-  peg.ctx.fillStyle = '#cbd5e1';
-  for (let y = 16; y < 256; y += 24) {
-    for (let x = 16; x < 256; x += 24) {
+  peg.ctx.strokeStyle = '#334155';
+  peg.ctx.lineWidth = 6;
+  peg.ctx.strokeRect(3, 3, 250, 250);
+  peg.ctx.fillStyle = '#475569';
+  for (let y = 20; y < 256; y += 24) {
+    for (let x = 20; x < 256; x += 24) {
       peg.ctx.beginPath();
       peg.ctx.arc(x, y, 3, 0, Math.PI * 2);
       peg.ctx.fill();

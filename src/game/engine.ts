@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { PRODUCT_CATALOG, PRODUCT_LIST, type ProductId } from '../shared/catalog';
+import { PRODUCT_CATALOG, type ProductId } from '../shared/catalog';
 import { soundSynth } from './audio';
 import {
   buildMinimarketScene,
@@ -25,6 +25,11 @@ export interface OrderRequest {
   username: string;
   nickname: string;
   productId: ProductId;
+  itemLabel: string;
+  commandText: string;
+  price: number;
+  accentHex: string;
+  isCustom?: boolean;
   isVip: boolean;
   giftName?: string;
   diamondCount?: number;
@@ -66,6 +71,8 @@ interface CustomerActor {
   waitTimer: number;
   browseCount: number;
   order?: OrderRequest;
+  orderQueued: boolean;
+  isAmbientNpc: boolean;
   queueSlotIndex: number;
   walkPhase: number;
   speechText?: string;
@@ -83,6 +90,16 @@ interface FloatingParticle {
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
+const NEW_VISITOR_GREETING =
+  'hai kakak pesan barangmu dengan ketik @namabarang di kolom komentar ya!';
+const NPC_NAME_PREFIXES = [
+  'andi', 'budi', 'citra', 'dika', 'eka', 'fajar', 'gita', 'hani',
+  'indra', 'joko', 'kartika', 'luna', 'maya', 'nanda', 'oki', 'putri',
+  'rama', 'sari', 'tari', 'udin', 'vina', 'wahyu', 'yanti', 'zaki',
+];
+const NPC_NAME_SUFFIXES = [
+  'santai', 'mampir', 'jajan', 'ngopi', 'ramah', 'warga', 'kost', 'kuy', 'asik', 'jalan',
+];
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -122,6 +139,7 @@ export class MinimarketGameEngine {
   private shopkeeperTimer = 0;
   private shopkeeperWalkPhase = 0;
   private shopkeeperSpeech = 'Siap melayani!';
+  private shopkeeperGreetingTimer = 0;
   private currentOrder: OrderRequest | null = null;
   private currentCustomerId: string | null = null;
   private heldProp: THREE.Group | null = null;
@@ -144,7 +162,7 @@ export class MinimarketGameEngine {
   private rushMeter = 0;
   private rushActive = false;
   private rushTimeLeft = 0;
-  private ambientTimer = 1.5;
+  private ambientRespawnTimer = 2.8;
   private actorSeq = 0;
   private hudSyncTimer = 0;
 
@@ -211,7 +229,7 @@ export class MinimarketGameEngine {
     this.camera.lookAt(0, 0.8, 0.8);
 
     // 3-Point Warm/Cool Studio Lighting
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x334155, 0.85);
+    const hemi = new THREE.HemisphereLight(0xf0f9ff, 0x475569, 1.05);
     this.scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xfffbeb, 1.55);
@@ -228,7 +246,7 @@ export class MinimarketGameEngine {
     keyLight.shadow.normalBias = 0.02;
     this.scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.55);
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.65);
     rimLight.position.set(-12, 10, -10);
     this.scene.add(rimLight);
 
@@ -247,9 +265,8 @@ export class MinimarketGameEngine {
     // Pre-build particle pool (Zero GC in loop)
     this.initParticlePool();
 
-    // Seed 2 initial browsing visitors so the store feels alive immediately
-    this.spawnVisitor('pengunjung_pagi', 'Pengunjung', false, false);
-    this.spawnVisitor('pembeli_ramah', 'Pembeli', false, false);
+    // Start 1 ambient NPC now; the 2nd enters shortly after so they stagger naturally
+    this.spawnAmbientNpc();
 
     this.handleResize();
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -325,27 +342,53 @@ export class MinimarketGameEngine {
     this.targetCameraZoom = THREE.MathUtils.clamp(zoom, 0.8, 1.35);
   }
 
-  public enqueueOrder(order: OrderRequest): void {
-    // Cap queue to prevent unbounded memory growth during viral floods
-    if (this.orderQueue.length >= 18 && !order.isVip) return;
+  private disposePropGroup(group: THREE.Object3D): void {
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else {
+          obj.material.dispose();
+        }
+      }
+    });
+  }
 
+  private pushReadyOrderToQueue(order: OrderRequest): void {
     if (order.isVip) {
-      // VIP jumps to front of pending queue!
+      // VIP jumps to front of pending orders waiting at the counter
       this.orderQueue.unshift(order);
-      soundSynth.playVipFanfare();
-      this.cameraShake = 0.14;
     } else {
       this.orderQueue.push(order);
     }
+  }
 
-    // Check if this TikTok user is already browsing inside the store
+  public enqueueOrder(order: OrderRequest): void {
+    // Cap active orders to prevent unbounded memory growth during viral floods
+    const pendingIncoming = this.customers.filter(
+      (c) => c.role === 'ordering' && !c.orderQueued,
+    ).length;
+    if (this.orderQueue.length + pendingIncoming >= 20 && !order.isVip) return;
+
+    if (order.isVip) {
+      soundSynth.playVipFanfare();
+      this.cameraShake = 0.14;
+    }
+
+    // Customer must first enter the minimarket and walk to the shopkeeper counter
+    // before the shopkeeper prepares and hands over their ordered item.
     const existing = this.customers.find(
-      (c) => c.username.toLowerCase() === order.username.toLowerCase() && c.role === 'browser',
+      (c) =>
+        c.username.toLowerCase() === order.username.toLowerCase() &&
+        c.role === 'browser' &&
+        !c.isAmbientNpc,
     );
 
     if (existing) {
       existing.role = 'ordering';
       existing.order = order;
+      existing.orderQueued = false;
       if (order.isVip) existing.isVip = true;
       this.assignCustomerToQueue(existing);
     } else {
@@ -357,10 +400,15 @@ export class MinimarketGameEngine {
 
   public handleViewerJoin(username: string, nickname: string): void {
     const alreadyInStore = this.customers.some(
-      (c) => c.username.toLowerCase() === username.toLowerCase() && c.role !== 'leaving',
+      (c) =>
+        c.username.toLowerCase() === username.toLowerCase() &&
+        c.role !== 'leaving' &&
+        !c.isAmbientNpc,
     );
     if (alreadyInStore) return;
-    if (this.customers.length >= 12) return;
+
+    this.shopkeeperGreetingTimer = 4.8;
+    if (this.customers.length >= 14) return;
 
     this.spawnVisitor(username, nickname, false, true);
   }
@@ -378,13 +426,34 @@ export class MinimarketGameEngine {
     }
   }
 
+  private generateRandomNpcUsername(): string {
+    const active = new Set(this.customers.map((c) => c.username.toLowerCase()));
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const prefix = NPC_NAME_PREFIXES[Math.floor(Math.random() * NPC_NAME_PREFIXES.length)];
+      const suffix = NPC_NAME_SUFFIXES[Math.floor(Math.random() * NPC_NAME_SUFFIXES.length)];
+      const num = Math.floor(10 + Math.random() * 89);
+      const candidate = `${prefix}_${suffix}${num}`;
+      if (!active.has(candidate)) {
+        return candidate;
+      }
+    }
+    return `tamu_${Math.floor(100 + Math.random() * 899)}`;
+  }
+
+  private spawnAmbientNpc(): void {
+    const ambientCount = this.customers.filter((c) => c.isAmbientNpc).length;
+    if (ambientCount >= 2) return;
+    const username = this.generateRandomNpcUsername();
+    this.spawnCustomerActor(username, username, false, 'browser', undefined, true);
+  }
+
   private spawnVisitor(
     username: string,
     nickname: string,
     isVip: boolean,
     playBell: boolean,
   ): void {
-    if (this.customers.length >= 12) return;
+    if (this.customers.length >= 14) return;
     this.spawnCustomerActor(username, nickname, isVip, 'browser');
     if (playBell) soundSynth.playDoorChime();
   }
@@ -395,6 +464,7 @@ export class MinimarketGameEngine {
     isVip: boolean,
     role: 'browser' | 'ordering',
     order?: OrderRequest,
+    isAmbientNpc = false,
   ): CustomerActor {
     this.actorSeq += 1;
     let seed = this.actorSeq;
@@ -419,6 +489,8 @@ export class MinimarketGameEngine {
       waitTimer: 0,
       browseCount: 0,
       order,
+      orderQueued: false,
+      isAmbientNpc,
       queueSlotIndex: -1,
       walkPhase: Math.random() * Math.PI * 2,
       speechText: isVip ? `VIP: ${order?.giftName || 'Gift'}` : undefined,
@@ -467,9 +539,15 @@ export class MinimarketGameEngine {
       if (cust.queueSlotIndex !== clamped) {
         cust.queueSlotIndex = clamped;
         const slotWpId = QUEUE_SLOTS[clamped];
-        const startId = findNearestWaypointId(cust.mesh.root.position.x, cust.mesh.root.position.z);
+        const anchorWpId =
+          cust.state === 'walking' && cust.path.length > 0
+            ? cust.path[0].id
+            : findNearestWaypointId(cust.mesh.root.position.x, cust.mesh.root.position.z);
+        const anchorNode = WAYPOINTS[anchorWpId];
+        const tailPath =
+          anchorWpId === slotWpId ? [] : findWaypointPath(anchorWpId, slotWpId);
         cust.state = 'walking';
-        cust.path = findWaypointPath(startId, slotWpId);
+        cust.path = anchorNode ? [anchorNode, ...tailPath] : tailPath;
         cust.targetFaceDir = WAYPOINTS[slotWpId]?.faceDir;
       }
     });
@@ -486,7 +564,7 @@ export class MinimarketGameEngine {
     this.currentCustomerId = targetCust ? targetCust.id : null;
 
     const product = PRODUCT_CATALOG[nextOrder.productId];
-    this.shopkeeperSpeech = `Ambil ${product.shortLabel}!`;
+    this.shopkeeperSpeech = `Ambil ${nextOrder.itemLabel}!`;
 
     const startId = findNearestWaypointId(
       this.shopkeeper.root.position.x,
@@ -570,11 +648,22 @@ export class MinimarketGameEngine {
     const speedMultiplier = this.rushActive ? 2.15 : 1.0;
     const walkSpeed = 3.7 * speedMultiplier;
 
+    if (this.shopkeeperGreetingTimer > 0) {
+      this.shopkeeperGreetingTimer = Math.max(0, this.shopkeeperGreetingTimer - dt);
+    }
+
     if (this.shopkeeperState === 'idle') {
-      this.faceDirection(this.shopkeeper, [1, 0], dt);
+      const greetingActive = this.shopkeeperGreetingTimer > 0;
+      this.faceDirection(this.shopkeeper, greetingActive ? [0.7, 0.7] : [1, 0], dt);
       this.moveCharacterAlongPath(this.shopkeeper, [], walkSpeed, dt, this.shopkeeperWalkPhase, false);
       if (this.gameStarted && this.orderQueue.length > 0) {
         this.startNextShopkeeperOrder();
+      } else if (greetingActive) {
+        this.shopkeeper.rightArmPivot.rotation.x =
+          -2.35 + Math.sin(this.clock.elapsedTime * 8) * 0.25;
+        this.shopkeeperSpeech = this.rushActive ? 'RUSH MODE 2x!' : NEW_VISITOR_GREETING;
+      } else if (this.customers.some((c) => c.role === 'ordering' && !c.orderQueued)) {
+        this.shopkeeperSpeech = this.rushActive ? 'RUSH MODE 2x!' : 'Silakan masuk!';
       } else {
         this.shopkeeperSpeech = this.rushActive ? 'RUSH MODE 2x!' : 'Siap melayani!';
       }
@@ -601,8 +690,12 @@ export class MinimarketGameEngine {
         // Attach 3D product prop to shopkeeper's hands
         if (this.heldProp) {
           this.shopkeeper.heldItemAnchor.remove(this.heldProp);
+          this.disposePropGroup(this.heldProp);
         }
-        this.heldProp = createProductProp(this.currentOrder.productId);
+        this.heldProp = createProductProp(
+          this.currentOrder.productId,
+          this.currentOrder.isCustom ? this.currentOrder.accentHex : undefined,
+        );
         this.heldProp.scale.setScalar(1.25);
         this.shopkeeper.heldItemAnchor.add(this.heldProp);
         soundSynth.playPickup();
@@ -645,7 +738,7 @@ export class MinimarketGameEngine {
         );
         this.shopkeeperPath = findWaypointPath(startId, 'worker_home');
         this.shopkeeperState = 'returning_to_counter';
-        this.shopkeeperSpeech = `Antar ${PRODUCT_CATALOG[this.currentOrder.productId].shortLabel}`;
+        this.shopkeeperSpeech = `Antar ${this.currentOrder.itemLabel}`;
       }
       return;
     }
@@ -674,18 +767,26 @@ export class MinimarketGameEngine {
       this.faceDirection(this.shopkeeper, [1, 0], dt);
       this.shopkeeperTimer -= dt;
       if (this.shopkeeperTimer <= 0) {
-        // Complete transaction
+        const cust = this.customers.find((c) => c.id === this.currentCustomerId);
+        // Never hand over item until the customer has arrived inside at the cashier counter
+        if (cust && cust.state !== 'waiting_queue') {
+          this.shopkeeperTimer = 0;
+          this.shopkeeperSpeech = 'Menunggu di kasir...';
+          return;
+        }
+
+        // Complete transaction & hand item directly to the customer at the counter
         if (this.heldProp) {
           this.shopkeeper.heldItemAnchor.remove(this.heldProp);
+          this.disposePropGroup(this.heldProp);
           this.heldProp = null;
         }
 
         if (this.currentOrder) {
-          const product = PRODUCT_CATALOG[this.currentOrder.productId];
           const vipBonus = this.currentOrder.isVip
             ? (this.currentOrder.diamondCount || 1) * 1000
             : 0;
-          const earned = product.price + vipBonus;
+          const earned = this.currentOrder.price + vipBonus;
           this.revenue += earned;
           this.ordersServed += 1;
 
@@ -693,13 +794,14 @@ export class MinimarketGameEngine {
           this.emitParticles(-2.9, 1.35, -1.6, this.currentOrder.isVip ? 14 : 7);
           this.onOrderCompleted?.(this.currentOrder, earned);
 
-          // Deliver to waiting customer & let them exit happily
-          const cust = this.customers.find((c) => c.id === this.currentCustomerId);
           if (cust) {
-            const giftProp = createProductProp(this.currentOrder.productId);
+            const giftProp = createProductProp(
+              this.currentOrder.productId,
+              this.currentOrder.isCustom ? this.currentOrder.accentHex : undefined,
+            );
             cust.mesh.heldItemAnchor.add(giftProp);
             cust.state = 'celebrating';
-            cust.waitTimer = 0.8;
+            cust.waitTimer = 0.85;
             cust.speechText = this.currentOrder.isVip ? 'Makasih VIP!' : 'Makasih kak!';
             cust.speechTimer = 2.0;
             cust.queueSlotIndex = -1;
@@ -744,6 +846,14 @@ export class MinimarketGameEngine {
         if (res.arrived) {
           if (cust.role === 'ordering') {
             cust.state = 'waiting_queue';
+            if (cust.order && !cust.orderQueued) {
+              cust.orderQueued = true;
+              this.pushReadyOrderToQueue(cust.order);
+              cust.speechText = cust.isVip
+                ? `VIP: ${cust.order.commandText}`
+                : `Pesan ${cust.order.commandText}`;
+              cust.speechTimer = 2.5;
+            }
           } else {
             cust.state = 'browsing';
             cust.waitTimer = 2.2 + Math.random() * 2.5;
@@ -809,6 +919,10 @@ export class MinimarketGameEngine {
         );
         cust.walkPhase = res.walkPhase;
         if (res.arrived) {
+          for (const child of cust.mesh.heldItemAnchor.children) {
+            this.disposePropGroup(child);
+          }
+          cust.mesh.heldItemAnchor.clear();
           this.scene.remove(cust.mesh.root);
           this.customers.splice(i, 1);
         }
@@ -871,9 +985,8 @@ export class MinimarketGameEngine {
       let subtitle = cust.speechText;
       let accentHex = '#475569';
       if (cust.order && cust.role === 'ordering') {
-        const prod = PRODUCT_CATALOG[cust.order.productId];
-        subtitle = `${prod.command}`;
-        accentHex = cust.isVip ? '#eab308' : prod.accentHex;
+        subtitle = cust.order.commandText;
+        accentHex = cust.isVip ? '#eab308' : cust.order.accentHex;
       } else if (cust.isVip) {
         accentHex = '#eab308';
       }
@@ -882,7 +995,7 @@ export class MinimarketGameEngine {
         id: cust.id,
         xPct: ((_projVec.x + 1) / 2) * 100,
         yPct: ((-_projVec.y + 1) / 2) * 100,
-        title: `@${cust.username}`,
+        title: cust.username.replace(/^@+/, ''),
         subtitle,
         accentHex,
         isVip: cust.isVip,
@@ -955,15 +1068,13 @@ export class MinimarketGameEngine {
       mat.emissiveIntensity = 0.2 + this.scannerFlash * 2.4;
     }
 
-    // Gentle ambient neighborhood browsers so store stays lively
-    this.ambientTimer -= dt;
-    if (this.ambientTimer <= 0) {
-      this.ambientTimer = 6.5 + Math.random() * 4;
-      const browserCount = this.customers.filter((c) => c.role === 'browser').length;
-      if (browserCount < 3 && this.customers.length < 10) {
-        const names = ['warga_rt04', 'anak_kost', 'ojol_ramah', 'tetangga_asik', 'ngopi_yuk'];
-        const pick = names[Math.floor(Math.random() * names.length)];
-        this.spawnVisitor(pick, pick, false, false);
+    // Keep strictly 2 non-buying ambient NPCs cycling in and out of the store
+    const ambientCount = this.customers.filter((c) => c.isAmbientNpc).length;
+    if (ambientCount < 2) {
+      this.ambientRespawnTimer -= dt;
+      if (this.ambientRespawnTimer <= 0) {
+        this.spawnAmbientNpc();
+        this.ambientRespawnTimer = 2.2 + Math.random() * 2.0;
       }
     }
 
@@ -977,10 +1088,13 @@ export class MinimarketGameEngine {
     this.hudSyncTimer += dt;
     if (this.hudSyncTimer >= 0.08) {
       this.hudSyncTimer = 0;
+      const incomingOrdering = this.customers.filter(
+        (c) => c.role === 'ordering' && !c.orderQueued,
+      ).length;
       this.onHudUpdate({
         revenue: this.revenue,
         ordersServed: this.ordersServed,
-        queueCount: this.orderQueue.length + (this.currentOrder ? 1 : 0),
+        queueCount: this.orderQueue.length + (this.currentOrder ? 1 : 0) + incomingOrdering,
         visitorCount: this.customers.length,
         rushMeter: Math.round(this.rushMeter),
         rushActive: this.rushActive,
@@ -1013,21 +1127,6 @@ export class MinimarketGameEngine {
       }
     };
     this.frameId = window.setTimeout(poll, 5);
-  }
-
-  public triggerQuickDemoOrder(productId?: ProductId): void {
-    const prod = productId
-      ? PRODUCT_CATALOG[productId]
-      : PRODUCT_LIST[Math.floor(Math.random() * PRODUCT_LIST.length)];
-    const demoUsers = ['budi_gaming', 'sari_shop', 'rizky_live', 'dewi_ch', 'andi_99'];
-    const username = demoUsers[Math.floor(Math.random() * demoUsers.length)];
-    this.enqueueOrder({
-      id: `demo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      username,
-      nickname: username,
-      productId: prod.id,
-      isVip: false,
-    });
   }
 
   public dispose(): void {

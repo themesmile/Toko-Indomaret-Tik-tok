@@ -31,7 +31,6 @@ let currentStatus: TikTokConnectionState = 'disconnected';
 let currentUniqueId = DEFAULT_TIKTOK_USERNAME;
 let currentRoomId = '';
 let statusMessage = `Menghubungkan ke @${DEFAULT_TIKTOK_USERNAME}...`;
-let allowPlainKeywords = true;
 let manualDisconnect = false;
 let autoRetryTimer: NodeJS.Timeout | null = null;
 let eventSeq = 0;
@@ -207,16 +206,20 @@ async function connectToTikTok(rawUniqueId: string): Promise<void> {
     if (activeConnection !== connection) return;
     const text = data.content || '';
     const { username, nickname } = extractUserHandle(data.user);
-    const parsed = parseChatOrder(text, allowPlainKeywords);
+    const parsed = parseChatOrder(text);
     if (parsed) {
       broadcast({
         type: 'tiktok:order',
         id: nextId('ord'),
         username,
         nickname,
-        productId: parsed.product.id,
+        productId: parsed.productId,
+        itemLabel: parsed.itemLabel,
+        commandText: parsed.commandText,
+        price: parsed.price,
+        accentHex: parsed.accentHex,
+        isCustom: parsed.isCustom,
         rawComment: text,
-        matchedToken: parsed.matchedToken,
         timestamp: Date.now(),
       });
     }
@@ -242,6 +245,10 @@ async function connectToTikTok(rawUniqueId: string): Promise<void> {
       diamondCount: diamondCount * repeatCount,
       repeatCount,
       productId: randomProduct.id,
+      itemLabel: randomProduct.shortLabel,
+      commandText: randomProduct.command,
+      price: randomProduct.price,
+      accentHex: '#facc15',
       timestamp: Date.now(),
     });
   });
@@ -328,16 +335,11 @@ wss.on('connection', (socket) => {
     try {
       const msg = JSON.parse(raw.toString()) as ClientToServerEvent;
       if (msg.type === 'tiktok:connect') {
-        if (typeof msg.allowPlainKeywords === 'boolean') {
-          allowPlainKeywords = msg.allowPlainKeywords;
-        }
         manualDisconnect = false;
         void connectToTikTok(msg.uniqueId);
       } else if (msg.type === 'tiktok:disconnect') {
         manualDisconnect = true;
         void disconnectTikTok('Koneksi TikTok Live dihentikan.');
-      } else if (msg.type === 'tiktok:config') {
-        allowPlainKeywords = Boolean(msg.allowPlainKeywords);
       }
     } catch {
       // Ignore malformed client messages

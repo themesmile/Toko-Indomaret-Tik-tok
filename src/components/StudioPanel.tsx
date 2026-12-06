@@ -1,10 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Gift,
-  Heart,
   Radio,
-  Send,
-  UserPlus,
   Volume2,
   VolumeX,
   Wifi,
@@ -12,55 +8,34 @@ import {
   ZoomIn,
   EyeOff,
 } from 'lucide-react';
-import {
-  PRODUCT_LIST,
-  formatRupiah,
-  type ProductId,
-  type TikTokConnectionState,
-} from '../shared/catalog';
+import type { TikTokConnectionState } from '../shared/catalog';
 
 interface StudioPanelProps {
   tiktokStatus: TikTokConnectionState;
   tiktokUsername: string;
   statusMessage: string;
-  allowPlainKeywords: boolean;
   muted: boolean;
   zoom: number;
   onConnect: (username: string) => void;
   onDisconnect: () => void;
-  onTogglePlainKeywords: (enabled: boolean) => void;
   onToggleMute: () => void;
   onChangeZoom: (zoom: number) => void;
   onToggleCleanMode: () => void;
-  onSimulateChat: (username: string, comment: string) => void;
-  onSimulateProduct: (username: string, productId: ProductId) => void;
-  onSimulateJoin: (username: string) => void;
-  onSimulateLike: (count: number) => void;
-  onSimulateGift: (username: string, giftName: string, diamonds: number) => void;
 }
 
 export const StudioPanel: React.FC<StudioPanelProps> = ({
   tiktokStatus,
   tiktokUsername,
   statusMessage,
-  allowPlainKeywords,
   muted,
   zoom,
   onConnect,
   onDisconnect,
-  onTogglePlainKeywords,
   onToggleMute,
   onChangeZoom,
   onToggleCleanMode,
-  onSimulateChat,
-  onSimulateProduct,
-  onSimulateJoin,
-  onSimulateLike,
-  onSimulateGift,
 }) => {
   const [inputHandle, setInputHandle] = useState(tiktokUsername || 'bluepitox');
-  const [testUser, setTestUser] = useState('pembeli_live');
-  const [testComment, setTestComment] = useState('bang pesan @rokok satu');
 
   useEffect(() => {
     if (tiktokUsername) {
@@ -80,14 +55,8 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
     }
   };
 
-  const handleSubmitChat = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!testComment.trim()) return;
-    onSimulateChat(testUser.trim() || 'penonton_01', testComment.trim());
-  };
-
   return (
-    <aside className="studio-scroll flex h-full w-full flex-col gap-4 overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900/95 p-4 text-slate-100 shadow-2xl lg:w-[370px] lg:max-h-[calc(100dvh-2rem)]">
+    <aside className="studio-scroll flex h-full w-full flex-col gap-4 overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900/95 p-4 text-slate-100 shadow-2xl lg:w-[360px] lg:max-h-[calc(100dvh-2rem)]">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
         <div>
@@ -95,7 +64,7 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
             Panel TikTok Studio
           </h2>
           <p className="text-xs text-slate-400">
-            Kontrol Live &amp; Uji Coba Interaksi Penonton
+            Koneksi Live Asli &amp; Pengaturan Layar
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -178,100 +147,35 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
         <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
           {statusMessage}
         </p>
-
-        <label className="mt-2.5 flex cursor-pointer items-center justify-between border-t border-slate-800/80 pt-2.5 text-xs text-slate-300">
-          <span>Deteksi kata tanpa tanda @</span>
-          <input
-            type="checkbox"
-            checked={allowPlainKeywords}
-            onChange={(e) => onTogglePlainKeywords(e.target.checked)}
-            className="h-4 w-4 accent-blue-500"
-          />
-        </label>
       </section>
 
-      {/* 2. Quick Chat Order & Event Simulator */}
+      {/* 2. Panduan Interaksi Penonton Live */}
       <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
-        <div className="mb-2.5 flex items-center justify-between">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-            Simulasi Chat &amp; Event Live
-          </span>
+        <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+          Cara Pesan Penonton Live
         </div>
-
-        <div className="mb-2.5 flex items-center gap-2">
-          <span className="text-[11px] font-semibold text-slate-400">Penonton:</span>
-          <input
-            type="text"
-            value={testUser}
-            onChange={(e) => setTestUser(e.target.value)}
-            placeholder="nama_penonton"
-            className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-amber-400 focus:outline-none"
-          />
-        </div>
-
-        <form onSubmit={handleSubmitChat} className="mb-3 flex gap-1.5">
-          <input
-            type="text"
-            value={testComment}
-            onChange={(e) => setTestComment(e.target.value)}
-            placeholder="Tulis chat mis. @rokok"
-            className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-amber-400 focus:outline-none"
-          />
-          <button
-            type="submit"
-            className="flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400"
-          >
-            <Send className="h-3.5 w-3.5" />
-          </button>
-        </form>
-
-        {/* Product Command Buttons */}
-        <div className="grid grid-cols-2 gap-1.5">
-          {PRODUCT_LIST.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSimulateProduct(testUser.trim() || 'pembeli_live', item.id)}
-              className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-2 text-left transition hover:border-slate-600 hover:bg-slate-800"
-            >
-              <div>
-                <div className="text-xs font-bold text-white">{item.command}</div>
-                <div className="text-[10px] text-slate-400">{formatRupiah(item.price)}</div>
-              </div>
-              <span
-                className="h-2.5 w-2.5 rounded-sm"
-                style={{ backgroundColor: item.accentHex }}
-              />
-            </button>
-          ))}
-        </div>
-
-        {/* TikTok Event Triggers: Join, Like, Gift VIP */}
-        <div className="mt-3 grid grid-cols-3 gap-1.5 border-t border-slate-800/80 pt-3">
-          <button
-            type="button"
-            onClick={() => onSimulateJoin(`tamu_${Math.floor(10 + Math.random() * 89)}`)}
-            className="flex flex-col items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 py-2 text-[11px] font-semibold text-sky-300 transition hover:border-sky-500/60 hover:bg-slate-800"
-          >
-            <UserPlus className="h-3.5 w-3.5" />
-            <span>Tamu Join</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSimulateLike(20)}
-            className="flex flex-col items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 py-2 text-[11px] font-semibold text-rose-300 transition hover:border-rose-500/60 hover:bg-slate-800"
-          >
-            <Heart className="h-3.5 w-3.5" />
-            <span>+20 Like</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSimulateGift(testUser.trim() || 'sultan_live', 'Mawar VIP', 10)}
-            className="flex flex-col items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 py-2 text-[11px] font-bold text-amber-300 transition hover:bg-amber-500/20"
-          >
-            <Gift className="h-3.5 w-3.5" />
-            <span>Gift VIP</span>
-          </button>
+        <div className="space-y-2 text-[11px] leading-relaxed text-slate-300">
+          <p>
+            Penjaga toko hanya melayani pengunjung asli dari TikTok Live{' '}
+            <span className="font-bold text-white">@{tiktokUsername || 'bluepitox'}</span>.
+          </p>
+          <div className="rounded-lg border border-slate-800 bg-slate-900/90 p-2.5 text-slate-300">
+            <div className="font-bold text-amber-300">Chat Pesanan Bebas:</div>
+            <div className="mt-0.5">
+              Ketik <span className="font-bold text-white">@namabarang</span> apa saja di chat live
+              (contoh: <span className="text-sky-300">@rokok</span>,{' '}
+              <span className="text-sky-300">@galon</span>,{' '}
+              <span className="text-sky-300">@kopi_susu</span>,{' '}
+              <span className="text-sky-300">@beras</span>).
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-900/90 p-2.5 text-slate-300">
+            <div className="font-bold text-emerald-300">Event Live Otomatis:</div>
+            <div className="mt-0.5">
+              Tamu join masuk ke minimarket, Tap Like mengaktifkan Rush 2x, dan Gift mendapat
+              prioritas antrean VIP.
+            </div>
+          </div>
         </div>
       </section>
 
